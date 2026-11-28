@@ -102,6 +102,11 @@
   .frame { background: #fff; border-radius: 10px; overflow: auto; margin: 0 auto; box-shadow: 0 14px 40px rgba(0,0,0,.45); }
   .frame.w600 { width: 600px; max-width: 100%; }
   .frame.w375 { width: 375px; }
+  .frame.dark-sim { background: #111; }
+  .frame.dark-sim #preview { filter: invert(1) hue-rotate(180deg); }
+  .preview-note { color: var(--dimmer); font-size: 12px; margin-top: 10px; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  .filters button { padding: 5px 9px; font-size: 12px; }
   footer { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line-soft); color: var(--dimmer); font-size: 12px; display: flex; gap: 16px; flex-wrap: wrap; }
   footer .sp { margin-left: auto; }
   kbd { font: 11px var(--mono); background: #191926; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--dim); }
@@ -140,6 +145,7 @@
           <div class="row">
             <button class="primary" id="check">Check it</button>
             <button id="report">Download report</button>
+            <button id="copyFixes" title="Copy the list of fixes to the clipboard">Copy fixes</button>
           </div>
         </div>
       </section>
@@ -157,6 +163,15 @@
             </div>
           </div>
           <div class="chips" id="chips"></div>
+          <div class="filters" id="filters" role="group" aria-label="Filter findings">
+            <button data-f="all" class="on">All</button>
+            <button data-f="error">Errors</button>
+            <button data-f="warn">Warnings</button>
+            <button data-f="info">Notes</button>
+            <button data-f="gmail">Gmail</button>
+            <button data-f="outlook">Outlook</button>
+            <button data-f="apple">Apple Mail</button>
+          </div>
           <div class="findings" id="findings"><div class="finding"><span class="sev info">note</span><div><div class="t">Nothing checked yet</div><div class="d">Paste your email or load the sample.</div></div></div></div>
         </div>
       </section>
@@ -167,17 +182,20 @@
           <div class="right">
             <button id="w600" class="on">600 px</button>
             <button id="w375">375 px</button>
+            <button id="modeLight" class="on">Light</button>
+            <button id="modeDark" title="Simulates the forced colour inversion Gmail and Outlook apps apply in dark mode">Dark (simulated)</button>
           </div>
         </div>
         <div class="card-b">
           <div class="frame w600" id="frame"><div id="preview" style="min-height:120px"></div></div>
+          <div class="preview-note" id="previewNote">Preview only — remote images are replaced with placeholders and links in the preview do nothing.</div>
         </div>
       </section>
     </div>
   </div>
 
   <footer>
-    <span>mailpreflight 1.0.0</span>
+    <span>mailpreflight 2.0.0</span>
     <span>Zero dependencies · one HTML page · <code>connect-src 'none'</code> · remote images are never loaded</span>
     <span class="sp">Also a CLI: <kbd>node cli.js email.html --fail-under 85</kbd></span>
   </footer>
@@ -190,7 +208,7 @@
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var M = window.Mailpreflight;
-  var state = { name: 'email.html', result: null };
+  var state = { name: 'email.html', result: null, filter: 'all', dark: false };
 
   var PLACEHOLDER = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><rect width="600" height="200" fill="#e8e8ef"/><text x="300" y="105" font-family="Arial" font-size="18" fill="#8a8aa3" text-anchor="middle">image (not loaded)</text></svg>'
@@ -208,11 +226,42 @@
     });
   }
 
+  function renderFindings() {
+    if (!state.result) return;
+    var r = state.result;
+    var f = state.filter;
+    var order = { error: 0, warn: 1, info: 2, pass: 3 };
+    var sorted = r.checks.slice().sort(function (a, b) { return order[a.severity] - order[b.severity]; });
+    var shown = sorted.filter(function (c) {
+      if (f === 'all') return true;
+      if (f === 'error' || f === 'warn' || f === 'info') return c.severity === f;
+      return c.clients && c.clients.indexOf(f) !== -1;
+    });
+    if (!shown.length) {
+      $('findings').innerHTML = '<div class="finding"><span class="sev pass">ok</span><div><div class="t">Nothing in this filter</div><div class="d">No findings for this client or severity — try All.</div></div></div>';
+      return;
+    }
+    $('findings').innerHTML = shown.map(function (c) {
+      return '<div class="finding"><span class="sev ' + c.severity + '">' + c.severity + '</span><div>' +
+        '<div class="t">' + esc(c.title) + (c.count > 1 ? ' (x' + c.count + ')' : '') + '</div>' +
+        '<div class="d">' + esc(c.detail) + '</div>' +
+        (c.fix ? '<div class="f"><b>Fix:</b> ' + esc(c.fix) + '</div>' : '') +
+        '</div></div>';
+    }).join('');
+  }
+
   function render() {
     var html = $('input').value;
     var host = $('preview');
     var root = host.shadowRoot || host.attachShadow({ mode: 'open' });
     root.innerHTML = '<style>:host{all:initial} body{margin:0}</style>' + previewHtml(html);
+    /* Links and forms inside the preview must not navigate away or submit. */
+    Array.prototype.forEach.call(root.querySelectorAll('a'), function (a) {
+      a.addEventListener('click', function (e) { e.preventDefault(); });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('form'), function (f) {
+      f.addEventListener('submit', function (e) { e.preventDefault(); });
+    });
 
     if (!html.trim()) {
       $('score').textContent = '0';
@@ -240,17 +289,14 @@
     chips.push('<span class="chip"><b>' + r.stats.images + '</b> images</span>');
     chips.push('<span class="chip"><b>' + r.stats.links + '</b> links</span>');
     chips.push('<span class="chip"><b>' + r.stats.words + '</b> words</span>');
+    if (r.clients) {
+      chips.push('<span class="chip">Gmail <b>' + r.clients.gmail.error + 'e/' + r.clients.gmail.warn + 'w</b></span>');
+      chips.push('<span class="chip">Outlook <b>' + r.clients.outlook.error + 'e/' + r.clients.outlook.warn + 'w</b></span>');
+      chips.push('<span class="chip">Apple <b>' + r.clients.apple.error + 'e/' + r.clients.apple.warn + 'w</b></span>');
+    }
     $('chips').innerHTML = chips.join('');
 
-    var order = { error: 0, warn: 1, info: 2, pass: 3 };
-    var sorted = r.checks.slice().sort(function (a, b) { return order[a.severity] - order[b.severity]; });
-    $('findings').innerHTML = sorted.map(function (c) {
-      return '<div class="finding"><span class="sev ' + c.severity + '">' + c.severity + '</span><div>' +
-        '<div class="t">' + esc(c.title) + '</div>' +
-        '<div class="d">' + esc(c.detail) + '</div>' +
-        (c.fix ? '<div class="f"><b>Fix:</b> ' + esc(c.fix) + '</div>' : '') +
-        '</div></div>';
-    }).join('');
+    renderFindings();
   }
 
   function download(name, text) {
@@ -267,19 +313,48 @@
     if (!state.result) return;
     download(state.name.replace(/\.[^.]+$/, '') + '.mailpreflight.md', M.toMarkdownReport(state.result, state.name));
   });
+  $('copyFixes').addEventListener('click', function () {
+    if (!state.result) return;
+    var text = state.result.checks.filter(function (c) { return c.fix; }).map(function (c) {
+      return '- [' + c.severity.toUpperCase() + '] ' + c.title + ': ' + c.fix;
+    }).join('\n');
+    var done = function () { $('copyFixes').textContent = 'Copied'; setTimeout(function () { $('copyFixes').textContent = 'Copy fixes'; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, done);
+    else done();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('#filters button'), function (b) {
+    b.addEventListener('click', function () {
+      state.filter = b.getAttribute('data-f');
+      Array.prototype.forEach.call(document.querySelectorAll('#filters button'), function (x) { x.classList.remove('on'); });
+      b.classList.add('on');
+      renderFindings();
+    });
+  });
   $('sample').addEventListener('click', function () {
     if (!window.MAIL_SAMPLE) return;
     $('input').value = window.MAIL_SAMPLE;
     state.name = 'promo.html';
     $('dropBig').textContent = 'promo.html';
-    $('dropSmall').textContent = 'a realistic promo email with six real problems';
+    $('dropSmall').textContent = 'a realistic promo email with 16 findings';
     render();
   });
   $('w600').addEventListener('click', function () {
-    $('frame').className = 'frame w600'; this.classList.add('on'); $('w375').classList.remove('on');
+    $('frame').className = 'frame w600' + (state.dark ? ' dark-sim' : ''); this.classList.add('on'); $('w375').classList.remove('on');
   });
   $('w375').addEventListener('click', function () {
-    $('frame').className = 'frame w375'; this.classList.add('on'); $('w600').classList.remove('on');
+    $('frame').className = 'frame w375' + (state.dark ? ' dark-sim' : ''); this.classList.add('on'); $('w600').classList.remove('on');
+  });
+  $('modeLight').addEventListener('click', function () {
+    state.dark = false;
+    $('frame').classList.remove('dark-sim');
+    this.classList.add('on'); $('modeDark').classList.remove('on');
+    $('previewNote').textContent = 'Preview only — remote images are replaced with placeholders and links in the preview do nothing.';
+  });
+  $('modeDark').addEventListener('click', function () {
+    state.dark = true;
+    $('frame').classList.add('dark-sim');
+    this.classList.add('on'); $('modeLight').classList.remove('on');
+    $('previewNote').textContent = 'Simulated dark mode: colours inverted the way Gmail and Outlook apps force them. Your own @media (prefers-color-scheme: dark) rules do not apply here — Gmail ignores them too. Check the real apps before sending.';
   });
 
   var timer = null;
@@ -309,11 +384,17 @@
     reader.readAsText(f);
   }
 
-  if ((location.hash === '#demo' || location.hash === '#sample') && window.MAIL_SAMPLE) {
+  if ((location.hash === '#demo' || location.hash === '#sample' || location.hash === '#demo-dark') && window.MAIL_SAMPLE) {
     $('input').value = window.MAIL_SAMPLE;
     state.name = 'promo.html';
     $('dropBig').textContent = 'promo.html';
-    $('dropSmall').textContent = 'a realistic promo email with six real problems';
+    $('dropSmall').textContent = 'a realistic promo email with 16 findings';
+    if (location.hash === '#demo-dark') {
+      state.dark = true;
+      $('frame').classList.add('dark-sim');
+      $('modeDark').classList.add('on'); $('modeLight').classList.remove('on');
+      $('previewNote').textContent = 'Simulated dark mode: colours inverted the way Gmail and Outlook apps force them. Your own @media (prefers-color-scheme: dark) rules do not apply here — Gmail ignores them too. Check the real apps before sending.';
+    }
   }
   render();
 })();
