@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>mailpreflight - check your email before you send it</title>
+<meta name="description" content="Check an HTML email offline before sending: Gmail clipping, flexbox in Outlook, missing alt text, http images, dark mode, preheaders. Score, findings and a live preview.">
+<style>
+  :root {
+    --bg: #0a0a10;
+    --panel: #12121c;
+    --panel-2: #0d0d15;
+    --line: #24243a;
+    --line-soft: #1b1b2b;
+    --ink: #ecebf5;
+    --dim: #9c9cb8;
+    --dimmer: #6d6d8a;
+    --accent: #a78bfa;
+    --accent-ink: #170a33;
+    --err: #fb7185;
+    --warn: #fbbf24;
+    --info: #60a5fa;
+    --ok: #4ade80;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background:
+      radial-gradient(900px 420px at 10% -10%, rgba(167,139,250,.12), transparent 70%),
+      radial-gradient(700px 320px at 95% 0%, rgba(96,165,250,.05), transparent 70%),
+      var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 26px 22px 60px; }
+
+  header { display: flex; align-items: center; gap: 16px; padding-bottom: 22px; border-bottom: 1px solid var(--line-soft); }
+  .mark { width: 34px; height: 34px; flex: 0 0 34px; }
+  .brand h1 { margin: 0; font-size: 19px; font-weight: 650; }
+  .brand p { margin: 0; color: var(--dim); font-size: 13px; }
+  .head-right { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+  .pill { font-size: 11.5px; color: var(--dim); border: 1px solid var(--line); background: var(--panel-2); padding: 5px 10px; border-radius: 999px; white-space: nowrap; }
+  .pill b { color: var(--accent); font-weight: 600; }
+
+  .grid { display: grid; grid-template-columns: minmax(340px, 430px) 1fr; gap: 18px; margin-top: 20px; align-items: start; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+
+  .card { background: linear-gradient(180deg, rgba(255,255,255,.02), transparent 40%), var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .card + .card { margin-top: 18px; }
+  .card-h { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--line-soft); }
+  .card-h h2 { margin: 0; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); font-weight: 650; }
+  .card-h .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .card-b { padding: 16px; }
+
+  textarea { width: 100%; min-height: 300px; resize: vertical; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font: 12px/1.6 var(--mono); }
+  textarea:focus { outline: none; border-color: #3a3559; }
+  .drop { border: 1.5px dashed #2e2b47; border-radius: 11px; padding: 14px; text-align: center; cursor: pointer; background: var(--panel-2); margin-bottom: 12px; transition: border-color .15s; }
+  .drop:hover, .drop.over { border-color: var(--accent); }
+  .drop .big { font-size: 13.5px; font-weight: 600; }
+  .drop .small { color: var(--dimmer); font-size: 12px; margin-top: 3px; }
+
+  button { font: inherit; cursor: pointer; border-radius: 9px; border: 1px solid var(--line); background: #191926; color: var(--ink); padding: 8px 12px; font-size: 13px; display: inline-flex; align-items: center; gap: 7px; transition: background .12s, border-color .12s; }
+  button:hover { background: #202033; border-color: #33334d; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: #8b6ef0; font-weight: 650; }
+  button.primary:hover { background: #b9a2ff; }
+  button.ghost { background: transparent; }
+  button.on { border-color: #4c3f7a; background: #211b36; color: #d8ccff; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+
+  .score { display: flex; align-items: center; gap: 18px; }
+  .grade { width: 74px; height: 74px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--panel-2); border: 1px solid var(--line); }
+  .grade b { font: 700 26px/1 var(--mono); }
+  .grade span { font-size: 10px; color: var(--dimmer); letter-spacing: .1em; text-transform: uppercase; margin-top: 4px; }
+  .scorebar { flex: 1; }
+  .scorebar .num { font: 600 30px/1 var(--mono); letter-spacing: -.02em; }
+  .scorebar .num small { font-size: 13px; color: var(--dimmer); letter-spacing: 0; }
+  .bar { height: 8px; border-radius: 99px; background: #1d1d2c; margin-top: 9px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #fb7185, #fbbf24, #4ade80); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .chip { font: 11.5px var(--mono); color: var(--dim); background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 7px; padding: 5px 8px; }
+  .chip b { color: var(--ink); font-weight: 600; }
+
+  .findings { margin-top: 16px; border: 1px solid var(--line-soft); border-radius: 10px; max-height: 380px; overflow: auto; }
+  .finding { display: grid; grid-template-columns: 58px 1fr; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+  .finding:last-child { border-bottom: 0; }
+  .finding .sev { font: 600 10px/1 var(--mono); text-transform: uppercase; letter-spacing: .07em; padding: 4px 6px; border-radius: 5px; height: fit-content; text-align: center; }
+  .sev.error { color: #ffd7dd; background: rgba(251,113,133,.16); border: 1px solid rgba(251,113,133,.32); }
+  .sev.warn { color: #ffe6bd; background: rgba(251,191,36,.14); border: 1px solid rgba(251,191,36,.3); }
+  .sev.info { color: #d6e6ff; background: rgba(96,165,250,.13); border: 1px solid rgba(96,165,250,.28); }
+  .sev.pass { color: #c7f5d6; background: rgba(74,222,128,.12); border: 1px solid rgba(74,222,128,.28); }
+  .finding .t { font-weight: 600; color: #e6e4f3; }
+  .finding .d { color: #b9b8cd; margin-top: 2px; }
+  .finding .f { color: #8f8dab; margin-top: 4px; font-size: 12.5px; }
+  .finding .f b { color: var(--accent); font-weight: 600; }
+
+  .previewbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .frame { background: #fff; border-radius: 10px; overflow: auto; margin: 0 auto; box-shadow: 0 14px 40px rgba(0,0,0,.45); }
+  .frame.w600 { width: 600px; max-width: 100%; }
+  .frame.w375 { width: 375px; }
+  footer { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line-soft); color: var(--dimmer); font-size: 12px; display: flex; gap: 16px; flex-wrap: wrap; }
+  footer .sp { margin-left: auto; }
+  kbd { font: 11px var(--mono); background: #191926; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--dim); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg class="mark" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+      <rect x="1.5" y="1.5" width="31" height="31" rx="8" stroke="#2a2842" stroke-width="1.6"/>
+      <rect x="7" y="9.5" width="20" height="15" rx="2" stroke="#a78bfa" stroke-width="1.5"/>
+      <path d="M7.5 11l9.5 7 9.5-7" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+    <div class="brand">
+      <h1>mailpreflight</h1>
+      <p>Check your email before you send it.</p>
+    </div>
+    <div class="head-right">
+      <span class="pill"><b>100% offline</b> · your email never leaves this page</span>
+      <a class="pill" href="https://github.com/eslam-tohamy2026/mailpreflight">GitHub</a>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <section class="card">
+        <div class="card-h"><h2>HTML</h2><div class="right"><button class="ghost" id="sample">Load a broken sample</button></div></div>
+        <div class="card-b">
+          <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose an HTML file">
+            <div class="big" id="dropBig">Drop an .html file</div>
+            <div class="small" id="dropSmall">or click to choose · or paste below</div>
+            <input type="file" id="file" accept=".html,.htm,.txt" class="sr">
+          </div>
+          <textarea id="input" spellcheck="false" placeholder="Paste the HTML of your email here"></textarea>
+          <div class="row">
+            <button class="primary" id="check">Check it</button>
+            <button id="report">Download report</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div>
+      <section class="card">
+        <div class="card-h"><h2>Preflight</h2><div class="right"><span class="chip" id="sizeChip">waiting</span></div></div>
+        <div class="card-b">
+          <div class="score">
+            <div class="grade"><b id="grade">-</b><span>grade</span></div>
+            <div class="scorebar">
+              <div class="num"><span id="score">0</span><small>/100</small></div>
+              <div class="bar"><i id="bar" style="width:0%"></i></div>
+            </div>
+          </div>
+          <div class="chips" id="chips"></div>
+          <div class="findings" id="findings"><div class="finding"><span class="sev info">note</span><div><div class="t">Nothing checked yet</div><div class="d">Paste your email or load the sample.</div></div></div></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-h">
+          <h2>Preview</h2>
+          <div class="right">
+            <button id="w600" class="on">600 px</button>
+            <button id="w375">375 px</button>
+          </div>
+        </div>
+        <div class="card-b">
+          <div class="frame w600" id="frame"><div id="preview" style="min-height:120px"></div></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <footer>
+    <span>mailpreflight 1.0.0</span>
+    <span>Zero dependencies · one HTML page · <code>connect-src 'none'</code> · remote images are never loaded</span>
+    <span class="sp">Also a CLI: <kbd>node cli.js email.html --fail-under 85</kbd></span>
+  </footer>
+</div>
+
+<script src="app.js"></script>
+<script src="samples/promo.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var M = window.Mailpreflight;
+  var state = { name: 'email.html', result: null };
+
+  var PLACEHOLDER = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><rect width="600" height="200" fill="#e8e8ef"/><text x="300" y="105" font-family="Arial" font-size="18" fill="#8a8aa3" text-anchor="middle">image (not loaded)</text></svg>'
+  );
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
+  }
+
+  function previewHtml(html) {
+    return html.replace(/<img\b[^>]*>/gi, function (tag) {
+      var t = tag.replace(/\bsrc\s*=\s*("[^"]*"|'[^']*')/i, 'src="' + PLACEHOLDER + '"');
+      if (!/\bsrc\s*=/i.test(t)) t = t.replace(/<img/i, '<img src="' + PLACEHOLDER + '"');
+      return t;
+    });
+  }
+
+  function render() {
+    var html = $('input').value;
+    var host = $('preview');
+    var root = host.shadowRoot || host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<style>:host{all:initial} body{margin:0}</style>' + previewHtml(html);
+
+    if (!html.trim()) {
+      $('score').textContent = '0';
+      $('grade').textContent = '-';
+      $('bar').style.width = '0%';
+      $('chips').innerHTML = '';
+      $('sizeChip').textContent = 'waiting';
+      $('findings').innerHTML = '<div class="finding"><span class="sev info">note</span><div><div class="t">Nothing checked yet</div><div class="d">Paste your email or load the sample.</div></div></div>';
+      state.result = null;
+      return;
+    }
+
+    var r = M.analyze(html);
+    state.result = r;
+    $('score').textContent = r.score;
+    $('grade').textContent = r.grade;
+    $('bar').style.width = r.score + '%';
+    $('grade').style.color = r.score >= 80 ? '#4ade80' : r.score >= 60 ? '#fbbf24' : '#fb7185';
+    $('sizeChip').textContent = Math.round(r.stats.bytes / 1024) + ' KB of 100 KB';
+
+    var chips = [];
+    chips.push('<span class="chip"><b>' + r.counts.error + '</b> errors</span>');
+    chips.push('<span class="chip"><b>' + r.counts.warn + '</b> warnings</span>');
+    chips.push('<span class="chip"><b>' + r.counts.info + '</b> notes</span>');
+    chips.push('<span class="chip"><b>' + r.stats.images + '</b> images</span>');
+    chips.push('<span class="chip"><b>' + r.stats.links + '</b> links</span>');
+    chips.push('<span class="chip"><b>' + r.stats.words + '</b> words</span>');
+    $('chips').innerHTML = chips.join('');
+
+    var order = { error: 0, warn: 1, info: 2, pass: 3 };
+    var sorted = r.checks.slice().sort(function (a, b) { return order[a.severity] - order[b.severity]; });
+    $('findings').innerHTML = sorted.map(function (c) {
+      return '<div class="finding"><span class="sev ' + c.severity + '">' + c.severity + '</span><div>' +
+        '<div class="t">' + esc(c.title) + '</div>' +
+        '<div class="d">' + esc(c.detail) + '</div>' +
+        (c.fix ? '<div class="f"><b>Fix:</b> ' + esc(c.fix) + '</div>' : '') +
+        '</div></div>';
+    }).join('');
+  }
+
+  function download(name, text) {
+    var blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  $('check').addEventListener('click', render);
+  $('report').addEventListener('click', function () {
+    if (!state.result) return;
+    download(state.name.replace(/\.[^.]+$/, '') + '.mailpreflight.md', M.toMarkdownReport(state.result, state.name));
+  });
+  $('sample').addEventListener('click', function () {
+    if (!window.MAIL_SAMPLE) return;
+    $('input').value = window.MAIL_SAMPLE;
+    state.name = 'promo.html';
+    $('dropBig').textContent = 'promo.html';
+    $('dropSmall').textContent = 'a realistic promo email with six real problems';
+    render();
+  });
+  $('w600').addEventListener('click', function () {
+    $('frame').className = 'frame w600'; this.classList.add('on'); $('w375').classList.remove('on');
+  });
+  $('w375').addEventListener('click', function () {
+    $('frame').className = 'frame w375'; this.classList.add('on'); $('w600').classList.remove('on');
+  });
+
+  var timer = null;
+  $('input').addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(render, 350);
+  });
+
+  var drop = $('drop'), file = $('file');
+  drop.addEventListener('click', function () { file.click(); });
+  drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') file.click(); });
+  ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+  drop.addEventListener('drop', function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) readFile(f);
+  });
+  file.addEventListener('change', function () { if (file.files[0]) readFile(file.files[0]); });
+  function readFile(f) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      $('input').value = String(reader.result || '');
+      state.name = f.name;
+      $('dropBig').textContent = f.name;
+      render();
+    };
+    reader.readAsText(f);
+  }
+
+  if ((location.hash === '#demo' || location.hash === '#sample') && window.MAIL_SAMPLE) {
+    $('input').value = window.MAIL_SAMPLE;
+    state.name = 'promo.html';
+    $('dropBig').textContent = 'promo.html';
+    $('dropSmall').textContent = 'a realistic promo email with six real problems';
+  }
+  render();
+})();
+</script>
+</body>
+</html>
